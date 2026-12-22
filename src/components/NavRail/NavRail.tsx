@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, Compass, Puzzle, Settings } from 'lucide-react';
+import { BarChart3, BookOpen, Coffee, Compass, Puzzle, Settings } from 'lucide-react';
 import type { AppRoute } from '../../core/chessTypes';
 import './NavRail.css';
 
@@ -7,6 +7,8 @@ interface NavRailProps {
   onNavigate: (route: AppRoute) => void;
   mistakeCount?: number;
 }
+
+const SUPPORT_URL = 'https://www.buymeacoffee.com/yourbroraj';
 
 const ITEMS: Array<{ id: AppRoute; label: string; icon: typeof Compass }> = [
   { id: 'review', label: 'Review', icon: BarChart3 },
@@ -50,6 +52,25 @@ export function NavRail({ route, onNavigate, mistakeCount = 0 }: NavRailProps) {
       })}
 
       <div className="nav-spacer" />
+
+      <a
+        className="nav-support"
+        href={SUPPORT_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Support ChessAna on Buy Me a Coffee"
+        aria-label="Support ChessAna on Buy Me a Coffee"
+      >
+        <img
+          className="nav-support-button"
+          src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png"
+          alt="Buy Me a Coffee"
+          width={217}
+          height={60}
+          loading="lazy"
+        />
+        <Coffee className="nav-support-icon" size={20} strokeWidth={2.2} />
+      </a>
 
       <button
         type="button"
