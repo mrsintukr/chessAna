@@ -3,7 +3,7 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PieceCode = `${Color}${'P' | 'N' | 'B' | 'R' | 'Q' | 'K'}`;
 
 export type BoardThemeId = 'green' | 'brown' | 'blue' | 'icy' | 'walnut' | 'tournament';
-export type BuiltinPieceSetId = 'kaneo' | 'maestro' | 'chessnut';
+export type BuiltinPieceSetId = 'neo' | 'kaneo' | 'maestro' | 'chessnut';
 export type PieceSetId = BuiltinPieceSetId | 'custom';
 
 export type MoveClassification =

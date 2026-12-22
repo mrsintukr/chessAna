@@ -187,7 +187,7 @@ export function App() {
     setCustomPack(null);
     void dbStorage.saveCustomPiecePack(null);
     if (settings.pieceSet === 'custom') {
-      handleUpdateSettings({ pieceSet: 'kaneo' });
+      handleUpdateSettings({ pieceSet: 'neo' });
     }
   };
 

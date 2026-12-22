@@ -111,7 +111,7 @@ export function SettingsView({
         <section>
           <h2 style={{ fontSize: 16, fontWeight: 800, margin: '0 0 12px' }}>Piece Set</h2>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
-            {(['kaneo', 'maestro', 'chessnut'] as const).map((id) => {
+            {(['neo', 'kaneo', 'maestro', 'chessnut'] as const).map((id) => {
               const info = BUILTIN_PIECE_SETS[id];
               const active = settings.pieceSet === id;
               return (
@@ -207,7 +207,7 @@ export function SettingsView({
             </div>
           </div>
           <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-            Built-in piece sets (Kaneo & Maestro) by Kadagaden, licensed under CC-BY-4.0.
+            Neo Style is original ChessAna artwork. Kaneo & Maestro by Kadagaden (CC-BY-4.0); Chessnut by Alexis Luengas (Apache-2.0).
           </p>
         </section>
 

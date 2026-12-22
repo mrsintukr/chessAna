@@ -6,7 +6,7 @@ const PUZZLE_STATS_KEY = 'chessana:puzzleStats:v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   boardTheme: 'green',
-  pieceSet: 'kaneo',
+  pieceSet: 'neo',
   showCoordinates: true,
   showLegalMoves: true,
   soundEnabled: true,

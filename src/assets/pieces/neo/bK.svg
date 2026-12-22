@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="22" y1="12" x2="80" y2="88">
+      <stop offset="0" stop-color="#6e6a66"/>
+      <stop offset="0.45" stop-color="#565350"/>
+      <stop offset="1" stop-color="#2f2d2a"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .f{fill:url(#g);stroke:#1a1816;stroke-width:3.4;stroke-linejoin:round;stroke-linecap:round}
+    .d{fill:none;stroke:#8c8782;stroke-width:2.6;stroke-linecap:round;opacity:.9}
+    .a{fill:none;stroke:#1a1816;stroke-width:3;stroke-linecap:round}
+    .a.fill{fill:#1a1816;stroke:none}
+  </style>
+  <g>
+    <path class="f" d="M32 70 C32 74 28 76 26 79 H74 C72 76 68 74 68 70 Z"/>
+    <rect class="f" x="30" y="62" width="40" height="9" rx="3"/>
+    <path class="f" d="M50 36 C42 26 22 26 22 42 C22 51 29 56 33 63 H67 C71 56 78 51 78 42 C78 26 58 26 50 36 Z"/>
+    <path class="f" d="M50 36 C46 32 45 28 50 24 C55 28 54 32 50 36 Z"/>
+    <path class="f" d="M46.5 6 H53.5 V12 H59 V19 H53.5 V25 H46.5 V19 H41 V12 H46.5 Z"/>
+    <path class="d" d="M50 38 V61"/>
+    <rect x="18" y="78" width="64" height="13" rx="5.5" class="f"/></g>
+</svg>
