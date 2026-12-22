@@ -5,8 +5,9 @@ import react from '@vitejs/plugin-react';
 // Set BASE_PATH=/ when deploying to a custom domain, Netlify or Vercel.
 const BUILD_BASE = process.env.BASE_PATH ?? '/chessAna/';
 
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? BUILD_BASE : '/',
+// `vite preview` must use the same base as the build it serves; only the dev server uses '/'.
+export default defineConfig(({ command, isPreview }) => ({
+  base: command === 'build' || isPreview ? BUILD_BASE : '/',
   plugins: [react()],
   server: {
     port: 5173,
