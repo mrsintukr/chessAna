@@ -25,3 +25,10 @@ if (!liteJs || !liteWasm || !files.includes(liteWasm)) {
 copyFileSync(join(srcDir, liteJs), join(outDir, 'stockfish.js'));
 copyFileSync(join(srcDir, liteWasm), join(outDir, 'stockfish.wasm'));
 console.log(`[copyStockfish] Copied ${liteJs} and ${liteWasm} -> public/engine/`);
+
+// Stockfish is GPLv3: ship its license next to the engine files we redistribute
+const license = join(root, 'node_modules', 'stockfish', 'Copying.txt');
+if (existsSync(license)) {
+  copyFileSync(license, join(outDir, 'COPYING.txt'));
+  console.log('[copyStockfish] Copied Stockfish license -> public/engine/COPYING.txt');
+}
