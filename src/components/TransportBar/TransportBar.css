@@ -1,0 +1,34 @@
+.transport-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.transport-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.transport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: #33312d;
+  color: rgba(255, 255, 255, 0.85);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.transport-btn:hover:not(:disabled) {
+  background: #423f3b;
+  color: #ffffff;
+}
+
+.transport-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}

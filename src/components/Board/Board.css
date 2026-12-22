@@ -1,0 +1,331 @@
+/* Exact Chess.com 8-Layer Interactive Chessboard */
+.chessboard-root {
+  position: relative;
+  width: var(--board-size, 560px);
+  height: var(--board-size, 560px);
+  border-radius: var(--board-radius);
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  flex-shrink: 0;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.34);
+}
+
+.chessboard-surface {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--board-radius);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+
+.board-square {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.board-square.is-light {
+  background-color: var(--board-light);
+}
+
+.board-square.is-dark {
+  background-color: var(--board-dark);
+}
+
+/* Last-move & selected square highlights (matches Chess.com yellow-green tint) */
+.board-square.is-last-move::before,
+.board-square.is-selected::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--board-highlight-last);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.board-square.is-selected::before {
+  background-color: var(--board-highlight);
+}
+
+/* Right-click user square highlights */
+.board-square-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.board-square-highlight.color-red { background: rgba(235, 97, 80, 0.78); }
+.board-square-highlight.color-green { background: rgba(172, 206, 89, 0.78); }
+.board-square-highlight.color-orange { background: rgba(255, 170, 0, 0.78); }
+.board-square-highlight.color-blue { background: rgba(82, 176, 220, 0.78); }
+.board-square-highlight.color-teal { background: rgba(38, 194, 163, 0.72); }
+
+/* Hint pulse ring for puzzle hints */
+.board-square-hint {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 4px rgba(255, 170, 0, 0.92);
+  background: rgba(255, 200, 0, 0.25);
+  pointer-events: none;
+  z-index: 2;
+  animation: hintPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes hintPulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.5; }
+}
+
+/* King in check soft radial red glow */
+.board-square.is-check::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 0, 0, 0.9) 0%,
+    rgba(231, 0, 0, 0.72) 28%,
+    rgba(169, 0, 0, 0) 82%
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Drag-over target subtle inset outline */
+.board-square.is-drag-over {
+  box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 0.65);
+}
+
+/* Inside-square coordinates (exact opposite square color) */
+.board-coord {
+  position: absolute;
+  font-size: clamp(9px, calc(var(--board-size, 560px) * 0.022), 13px);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 3;
+  letter-spacing: -0.01em;
+}
+
+.board-coord.is-rank {
+  top: 4.5%;
+  left: 6%;
+}
+
+.board-coord.is-file {
+  bottom: 4.5%;
+  right: 6%;
+}
+
+.board-square.is-light .board-coord {
+  color: var(--board-coord-light);
+}
+
+.board-square.is-dark .board-coord {
+  color: var(--board-coord-dark);
+}
+
+/* Legal move dot (empty) & capture ring (occupied) */
+.legal-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 31%;
+  height: 31%;
+  border-radius: 50%;
+  background: var(--board-legal-dot);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.legal-ring {
+  position: absolute;
+  inset: 5%;
+  border-radius: 50%;
+  border: calc(var(--board-size, 560px) * 0.0125) solid var(--board-legal-dot);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Pieces Layer (GPU translated) */
+.board-pieces-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+  border-radius: var(--board-radius);
+}
+
+.board-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12.5%;
+  height: 12.5%;
+  padding: 2.5%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  pointer-events: none;
+  transition: transform var(--dur-piece) var(--ease-piece);
+}
+
+.board-piece.no-anim {
+  transition: none !important;
+}
+
+.board-piece img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 1.6px rgba(0, 0, 0, 0.22));
+  -webkit-user-drag: none;
+}
+
+.board-piece.is-ghost {
+  opacity: 0.28;
+}
+
+/* Floating dragged piece */
+.board-drag-piece {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1200;
+  transform: translate(-50%, -50%) scale(1.08);
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.38));
+}
+
+.board-drag-piece img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* SVG Arrows Layer */
+.board-arrows-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+
+/* Move Classification Corner Badge */
+.board-badge-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 7;
+}
+
+.board-square-badge {
+  position: absolute;
+  width: 4.4%;
+  height: 4.4%;
+  min-width: 22px;
+  min-height: 22px;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: badgePop 220ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.4));
+}
+
+@keyframes badgePop {
+  0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
+
+/* Anchored Promotion Picker */
+.promotion-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+  z-index: 20;
+  border-radius: var(--board-radius);
+}
+
+.promotion-card {
+  position: absolute;
+  width: 12.5%;
+  background: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  z-index: 21;
+}
+
+.promotion-option {
+  width: 100%;
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  transition: background 90ms ease;
+}
+
+.promotion-option:hover {
+  background: #e8f2dc;
+}
+
+.promotion-option img {
+  width: 92%;
+  height: 92%;
+  object-fit: contain;
+}
+
+.promotion-close {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f1f1;
+  color: #55524e;
+  font-weight: 800;
+  font-size: 16px;
+}
+
+.promotion-close:hover {
+  background: #e3e3e3;
+}
+
+/* Subtle interactive cursor overlay */
+.board-hit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  cursor: pointer;
+}
+
+.board-hit-layer.is-dragging {
+  cursor: grabbing;
+}
+
+/* Shake on wrong puzzle move */
+.chessboard-root.is-shaking {
+  animation: boardShake 320ms ease;
+}
+
+@keyframes boardShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+}

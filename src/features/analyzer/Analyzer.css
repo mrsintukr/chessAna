@@ -1,0 +1,421 @@
+/* Analyzer & Game Review Panel Styles (Anti-AI-Slop Warm Charcoal Craft) */
+.coach-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  background: var(--bg-panel-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.coach-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #3a3733;
+  border: 2px solid var(--green-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--green-hover);
+}
+
+.coach-bubble {
+  flex: 1;
+  min-width: 0;
+}
+
+.coach-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+}
+
+.coach-move-label {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.coach-eval-pill {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-well);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.coach-comment {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
+.coach-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Review Report Card */
+.report-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+}
+
+.report-players-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+}
+
+.report-player {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-player-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.report-acc-box {
+  width: 82px;
+  padding: 8px 0;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-acc-box.is-white {
+  background: #ffffff;
+  color: #262421;
+}
+
+.report-acc-box.is-black {
+  background: #141312;
+  color: #ffffff;
+  border: 1px solid var(--border-strong);
+}
+
+.report-acc-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.report-est-rating {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tally Table */
+.cls-table {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cls-row {
+  display: grid;
+  grid-template-columns: 52px 1fr 52px;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  transition: background 90ms ease;
+}
+
+.cls-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cls-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cls-count {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.cls-label-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Phase Accuracy Bars */
+.phase-grid {
+  display: grid;
+  grid-template-columns: 80px 1fr 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+}
+
+.phase-label {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.phase-val {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+/* Analysis Progress Bar */
+.review-progress {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.review-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-well);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--green-primary);
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+/* Engine Lines */
+.engine-panel {
+  padding: 10px 12px;
+  background: var(--bg-well);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.engine-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.engine-depth-tag {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.engine-line-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  text-align: left;
+  transition: background 90ms ease;
+}
+
+.engine-line-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.engine-score-chip {
+  min-width: 44px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.engine-score-chip.is-white {
+  background: #f3f2ee;
+  color: #262421;
+}
+
+.engine-score-chip.is-black {
+  background: #3b3834;
+  color: #ffffff;
+}
+
+.engine-pv-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Opening Bar */
+.opening-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.opening-strip strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* Import Modal */
+.import-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.import-tab {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 13px;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.import-tab.is-active {
+  background: var(--green-soft);
+  color: var(--green-hover);
+  box-shadow: inset 0 0 0 1px rgba(129, 182, 76, 0.45);
+}
+
+.search-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.remote-game-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.remote-game-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg-well);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background 90ms ease;
+}
+
+.remote-game-row:hover {
+  background: #363430;
+}
+
+.remote-game-players {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.remote-game-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.remote-game-res {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.error-banner {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(250, 65, 45, 0.14);
+  color: #ff9c90;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.retry-banner {
+  padding: 10px 14px;
+  background: rgba(255, 164, 89, 0.14);
+  border-bottom: 1px solid rgba(255, 164, 89, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffcb99;
+}

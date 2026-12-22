@@ -1,0 +1,111 @@
+/* Exact Chess.com Warm-Charcoal & Classic Green Design Tokens */
+:root {
+  /* Core Surfaces */
+  --bg-canvas: #302e2b;
+  --bg-nav: #262421;
+  --bg-panel: #262421;
+  --bg-panel-elevated: #2b2926;
+  --bg-well: #21201d;
+  --bg-row-alt: #2b2926;
+  --bg-input: #1f1e1b;
+  --bg-hover: rgba(255, 255, 255, 0.08);
+  --bg-active: rgba(255, 255, 255, 0.14);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Typography */
+  --font-sans: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.72);
+  --text-muted: rgba(255, 255, 255, 0.48);
+  --text-on-light: #312e2b;
+
+  /* Signature Chess.com Tactile Green Accent */
+  --green-primary: #81b64c;
+  --green-hover: #a3d160;
+  --green-bevel: #45753c;
+  --green-soft: rgba(129, 182, 76, 0.16);
+
+  /* Classic Green Board (Exact Default) */
+  --board-light: #ebecd0;
+  --board-dark: #739552;
+  --board-highlight: rgba(255, 255, 51, 0.5);
+  --board-highlight-last: rgba(245, 246, 130, 0.52);
+  --board-legal-dot: rgba(0, 0, 0, 0.14);
+  --board-coord-light: var(--board-dark);
+  --board-coord-dark: var(--board-light);
+  --board-radius: 4px;
+
+  /* Eval Bar */
+  --eval-white: #ffffff;
+  --eval-black: #403d39;
+  --eval-text-on-white: #312e2b;
+  --eval-text-on-black: #ffffff;
+
+  /* Move Classification Palette */
+  --cls-brilliant: #26c2a3;
+  --cls-great: #5c8bb0;
+  --cls-best: #81b64c;
+  --cls-excellent: #96bc4b;
+  --cls-good: #96af8b;
+  --cls-book: #d5a47d;
+  --cls-forced: #98a2b3;
+  --cls-inaccuracy: #f7c631;
+  --cls-mistake: #ffa459;
+  --cls-miss: #ff7769;
+  --cls-blunder: #fa412d;
+
+  /* Radii & Motion */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --ease-piece: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-piece: 140ms;
+  --dur-eval: 320ms;
+
+  /* Layout metrics */
+  --nav-width: 148px;
+  --panel-width: 400px;
+  --player-bar-h: 44px;
+  --eval-bar-w: 36px;
+}
+
+/* Alternate Board Themes */
+[data-board-theme='brown'] {
+  --board-light: #f0d9b5;
+  --board-dark: #b58863;
+  --board-highlight: rgba(205, 210, 106, 0.58);
+  --board-highlight-last: rgba(205, 210, 106, 0.58);
+}
+
+[data-board-theme='blue'] {
+  --board-light: #dee3e6;
+  --board-dark: #8ca2ad;
+  --board-highlight: rgba(247, 236, 89, 0.52);
+  --board-highlight-last: rgba(247, 236, 89, 0.52);
+}
+
+[data-board-theme='icy'] {
+  --board-light: #eaf0f5;
+  --board-dark: #6992ae;
+  --board-highlight: rgba(200, 224, 244, 0.65);
+  --board-highlight-last: rgba(180, 216, 245, 0.65);
+}
+
+[data-board-theme='walnut'] {
+  --board-light: #e8d8be;
+  --board-dark: #966d4b;
+  --board-highlight: rgba(227, 210, 111, 0.56);
+  --board-highlight-last: rgba(227, 210, 111, 0.56);
+}
+
+[data-board-theme='tournament'] {
+  --board-light: #eaeae5;
+  --board-dark: #3f6a4a;
+  --board-highlight: rgba(243, 240, 132, 0.55);
+  --board-highlight-last: rgba(243, 240, 132, 0.55);
+}
