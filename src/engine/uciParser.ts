@@ -24,8 +24,14 @@ export function parseUciInfoLine(line: string, sideToMove: Color): EngineLine | 
   if (!scoreMatch) return null;
 
   const sign = sideToMove === 'w' ? 1 : -1;
-  const val = Number(scoreMatch[2]) * sign;
-  const score: EngineScore = scoreMatch[1] === 'mate' ? { mate: val } : { cp: val };
+  const raw = Number(scoreMatch[2]);
+  let score: EngineScore;
+  if (scoreMatch[1] === 'mate') {
+    // "mate 0" means the side to move is already checkmated
+    score = raw === 0 ? { mate: -sign, terminal: true } : { mate: raw * sign };
+  } else {
+    score = { cp: raw * sign };
+  }
 
   const pvIdx = line.indexOf(' pv ');
   const pvRaw = line.slice(pvIdx + 4).trim();

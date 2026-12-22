@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import type {
   ArrowColor,
@@ -97,6 +97,67 @@ function parseFenPieces(fen: string): Array<{ id: string; square: Square; code: 
   return out;
 }
 
+interface TrackedPiece {
+  id: string;
+  square: Square;
+  code: PieceCode;
+}
+
+let pieceSeq = 0;
+
+function squareDistance(a: string, b: string): number {
+  return Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(Number(a[1]) - Number(b[1])));
+}
+
+/**
+ * Give pieces stable identities across positions so a moved piece keeps its React key
+ * and slides via CSS transform instead of being re-mounted on the destination square.
+ */
+function trackPieces(
+  prev: TrackedPiece[],
+  next: Array<{ square: Square; code: PieceCode }>,
+  lastMove: { from: string; to: string } | null,
+): { pieces: TrackedPiece[]; captured: TrackedPiece[] } {
+  const unmatchedPrev = new Set(prev.map((_, i) => i));
+  const result: Array<TrackedPiece | null> = next.map(() => null);
+
+  // 1. Pieces that did not move
+  next.forEach((p, ni) => {
+    const pi = prev.findIndex((q, i) => unmatchedPrev.has(i) && q.square === p.square && q.code === p.code);
+    if (pi >= 0) {
+      unmatchedPrev.delete(pi);
+      result[ni] = { ...prev[pi] };
+    }
+  });
+
+  // 2. Moved pieces: prefer the last-move squares, then the nearest piece of the same kind
+  next.forEach((p, ni) => {
+    if (result[ni]) return;
+    let best = -1;
+    let bestDist = Infinity;
+    prev.forEach((q, i) => {
+      if (!unmatchedPrev.has(i) || q.code !== p.code) return;
+      const d = lastMove && q.square === lastMove.from && p.square === lastMove.to ? -1 : squareDistance(q.square, p.square);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    if (best >= 0) {
+      unmatchedPrev.delete(best);
+      result[ni] = { id: prev[best].id, square: p.square, code: p.code };
+    } else {
+      pieceSeq += 1;
+      result[ni] = { id: `pc${pieceSeq}`, square: p.square, code: p.code };
+    }
+  });
+
+  return {
+    pieces: result as TrackedPiece[],
+    captured: prev.filter((_, i) => unmatchedPrev.has(i)),
+  };
+}
+
 export function Chessboard({
   fen,
   flipped = false,
@@ -129,7 +190,20 @@ export function Chessboard({
     }
   }, [fen]);
 
-  const pieces = useMemo(() => parseFenPieces(fen), [fen]);
+  const trackedRef = useRef<TrackedPiece[]>([]);
+  const droppedSquareRef = useRef<string | null>(null);
+  const tracked = useMemo(
+    () => trackPieces(trackedRef.current, parseFenPieces(fen), lastMove),
+    // Recompute only when the position changes (lastMove is read as a hint)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fen],
+  );
+  const pieces = tracked.pieces;
+  const droppedSquare = droppedSquareRef.current;
+  useEffect(() => {
+    trackedRef.current = tracked.pieces;
+    droppedSquareRef.current = null;
+  }, [tracked]);
 
   const kingInCheckSquare = useMemo<Square | null>(() => {
     if (!chess.inCheck()) return null;
@@ -300,7 +374,8 @@ export function Chessboard({
       setDragState(null);
 
       if (didDrag && dropSq && dropSq !== fromSq) {
-        attemptMove(fromSq, dropSq);
+        droppedSquareRef.current = dropSq;
+        if (!attemptMove(fromSq, dropSq)) droppedSquareRef.current = null;
       }
     }
   };
@@ -379,13 +454,26 @@ export function Chessboard({
 
       {/* Pieces Layer */}
       <div className="board-pieces-layer">
+        {tracked.captured.map((p) => {
+          const { col, row } = squareToGrid(p.square, flipped);
+          return (
+            <div
+              key={`cap-${p.id}`}
+              className="board-piece no-anim is-captured"
+              style={{ transform: `translate3d(${col * 100}%, ${row * 100}%, 0)` }}
+            >
+              <img src={assets[p.code]} alt="" draggable={false} />
+            </div>
+          );
+        })}
         {pieces.map((p) => {
           const { col, row } = squareToGrid(p.square, flipped);
           const isBeingDragged = dragState?.startedMoving && dragState.from === p.square;
+          const instant = animationSpeed === 'off' || (droppedSquare !== null && p.square === droppedSquare);
           return (
             <div
-              key={`${p.code}-${p.square}`}
-              className={`board-piece ${animationSpeed === 'off' ? 'no-anim' : ''} ${isBeingDragged ? 'is-ghost' : ''}`}
+              key={p.id}
+              className={`board-piece ${instant ? 'no-anim' : ''} ${isBeingDragged ? 'is-ghost' : ''}`}
               style={{
                 transform: `translate3d(${col * 100}%, ${row * 100}%, 0)`,
               }}

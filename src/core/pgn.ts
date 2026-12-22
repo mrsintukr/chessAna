@@ -12,10 +12,10 @@ export function hashString(input: string): string {
 
 export function parsePgnHeaders(pgn: string): GameHeaders {
   const headers: GameHeaders = {};
-  const regex = /\[([A-Za-z0-9_]+)\s+"([^"]*)"\]/g;
+  const regex = /\[([A-Za-z0-9_]+)\s+"((?:[^"\\]|\\.)*)"\]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(pgn)) !== null) {
-    headers[match[1]] = match[2];
+    headers[match[1]] = match[2].replace(/\\(["\\])/g, '$1');
   }
   return headers;
 }

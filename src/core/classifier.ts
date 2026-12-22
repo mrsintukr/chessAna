@@ -1,6 +1,7 @@
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import type { Color, EngineScore, MoveClassification, PieceType } from './chessTypes';
 import { scoreToWinPct } from './accuracy';
+import { PIECE_VALUES as TACTIC_VALUES } from './tactics';
 
 const PIECE_VALUES: Record<PieceType, number> = {
   p: 1,
@@ -33,21 +34,34 @@ export function isPieceSacrifice(fenBefore: string, moveUci: string, bestLineAft
   const opp: Color = mover === 'w' ? 'b' : 'w';
 
   const beforeDiff = materialCount(fenBefore, mover) - materialCount(fenBefore, opp);
-  const moved = chess.move({ from, to, promotion: promo });
+  let moved;
+  try {
+    moved = chess.move({ from, to, promotion: promo });
+  } catch {
+    return false;
+  }
   if (!moved || moved.piece === 'p' || moved.piece === 'k') return false;
 
-  // Check if moved piece landed on a square attacked by opponent and would leave mover down material
-  const afterMoveDiff = materialCount(chess.fen(), mover) - materialCount(chess.fen(), opp);
-  if (afterMoveDiff - beforeDiff < -1) return true; // direct exchange/capture sacrifice
+  // 1. The moved piece is left en prise: what the opponent wins by taking it
+  //    (minus what we captured and what we win back by recapturing) is at least 2 pawns.
+  const toSq = moved.to as Square;
+  const attackers = chess.attackers(toSq, opp);
+  if (attackers.length > 0) {
+    const movedVal = TACTIC_VALUES[moved.piece];
+    const capturedVal = moved.captured ? TACTIC_VALUES[moved.captured] : 0;
+    const defended = chess.attackers(toSq, mover).length > 0;
+    const cheapest = Math.min(...attackers.map((s) => TACTIC_VALUES[chess.get(s)!.type]));
+    let loss = 0;
+    if (!defended) loss = movedVal - capturedVal;
+    else if (cheapest < movedVal) loss = movedVal - capturedVal - cheapest;
+    if (loss >= 2) return true;
+  }
 
-  // Check if opponent's top reply recaptures on `to` or wins >= minor piece
+  // 2. Opponent's best reply wins at least a minor piece elsewhere and we stay down material
   const oppReply = bestLineAfterUci[0];
   if (oppReply && oppReply.length >= 4) {
-    const rFrom = oppReply.slice(0, 2);
-    const rTo = oppReply.slice(2, 4);
-    const rPromo = oppReply.slice(4) || undefined;
     try {
-      const captured = chess.move({ from: rFrom, to: rTo, promotion: rPromo });
+      const captured = chess.move({ from: oppReply.slice(0, 2), to: oppReply.slice(2, 4), promotion: oppReply.slice(4) || undefined });
       if (captured && captured.captured && PIECE_VALUES[captured.captured] >= 3) {
         const afterReplyDiff = materialCount(chess.fen(), mover) - materialCount(chess.fen(), opp);
         if (afterReplyDiff <= beforeDiff - 2) return true;

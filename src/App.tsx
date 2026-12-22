@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { AppRoute, AppSettings, PieceCode, Puzzle, SavedGame } from './core/chessTypes';
 import { getPieceAssets, type PieceAssetMap } from './assets/pieces';
-import { chessAudio } from './core/audio';
+import { chessAudio, SOUND_EVENTS, type SoundEvent } from './core/audio';
 import { dbStorage, loadSettings, saveSettings } from './core/storage';
 import { NavRail } from './components/NavRail/NavRail';
 import { AnalyzerView } from './features/analyzer/AnalyzerView';
 import { ImportModal } from './features/analyzer/ImportModal';
-import { PuzzlesView } from './features/puzzles/PuzzlesView';
-import { LibraryView } from './features/library/LibraryView';
-import { SettingsView } from './features/settings/SettingsView';
+// Secondary views (and the bundled puzzle pack) load on first use
+const PuzzlesView = lazy(() => import('./features/puzzles/PuzzlesView').then((m) => ({ default: m.PuzzlesView })));
+const LibraryView = lazy(() => import('./features/library/LibraryView').then((m) => ({ default: m.LibraryView })));
+const SettingsView = lazy(() => import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView })));
+
+const ALLOWED_PIECE_TYPES = new Set(['image/svg+xml', 'image/png', 'image/webp']);
+const MAX_PIECE_FILE_BYTES = 1024 * 1024;
+const MAX_SOUND_FILE_BYTES = 2 * 1024 * 1024;
 
 function filenameToPieceCode(name: string): PieceCode | null {
   const base = name.toLowerCase().replace(/\.(svg|png|webp)$/, '');
@@ -30,6 +35,7 @@ export function App() {
   const [customFen, setCustomFen] = useState<string | null>(null);
   const [autoReviewNonce, setAutoReviewNonce] = useState(0);
   const [mistakePuzzles, setMistakePuzzles] = useState<Puzzle[]>([]);
+  const [customSoundNames, setCustomSoundNames] = useState<string[]>([]);
 
   // Apply board theme & audio settings globally
   useEffect(() => {
@@ -45,12 +51,55 @@ export function App() {
       dbStorage.getGames(),
       dbStorage.getMistakePuzzles(),
       dbStorage.getCustomPiecePack(),
-    ]).then(([games, mistakes, pack]) => {
+      dbStorage.getCustomSounds(),
+    ]).then(async ([games, mistakes, pack, sounds]) => {
       setSavedGames(games);
       setMistakePuzzles(mistakes);
       if (pack) setCustomPack(pack);
+      if (sounds) {
+        for (const [event, data] of Object.entries(sounds)) {
+          if (SOUND_EVENTS.includes(event as SoundEvent)) await chessAudio.setCustomSound(event as SoundEvent, data);
+        }
+        setCustomSoundNames(Object.keys(sounds));
+      }
     });
   }, []);
+
+  const handleUploadSounds = async (files: FileList | File[]): Promise<{ loaded: number; skipped: string[] }> => {
+    const stored: Record<string, ArrayBuffer> = { ...((await dbStorage.getCustomSounds()) || {}) };
+    const skipped: string[] = [];
+    let loaded = 0;
+    for (const file of Array.from(files)) {
+      const base = file.name.replace(/\.(mp3|wav|ogg|webm)$/i, '');
+      const event = SOUND_EVENTS.find((e) => e.toLowerCase() === base.toLowerCase());
+      if (!event) {
+        skipped.push(`${file.name} (unknown name)`);
+        continue;
+      }
+      if (!file.type.startsWith('audio/') || file.size > MAX_SOUND_FILE_BYTES) {
+        skipped.push(`${file.name} (not an audio file under 2 MB)`);
+        continue;
+      }
+      const data = await file.arrayBuffer();
+      if (await chessAudio.setCustomSound(event, data)) {
+        stored[event] = data;
+        loaded += 1;
+      } else {
+        skipped.push(`${file.name} (could not be decoded)`);
+      }
+    }
+    if (loaded > 0) {
+      await dbStorage.saveCustomSounds(stored);
+      setCustomSoundNames(Object.keys(stored));
+    }
+    return { loaded, skipped };
+  };
+
+  const handleClearSounds = () => {
+    chessAudio.clearCustomSounds();
+    setCustomSoundNames([]);
+    void dbStorage.saveCustomSounds(null);
+  };
 
   const assets = useMemo(() => getPieceAssets(settings.pieceSet, customPack), [settings.pieceSet, customPack]);
 
@@ -89,18 +138,36 @@ export function App() {
     });
   };
 
-  const handleUploadCustomPack = async (files: FileList) => {
+  const handleUploadCustomPack = async (files: FileList | File[]): Promise<{ loaded: number; skipped: string[] }> => {
     const next: Partial<PieceAssetMap> = { ...(customPack || {}) };
     const reads: Array<Promise<void>> = [];
+    const skipped: string[] = [];
+    let loaded = 0;
 
     for (const file of Array.from(files)) {
       const code = filenameToPieceCode(file.name);
-      if (!code) continue;
+      if (!code) {
+        skipped.push(`${file.name} (unknown name)`);
+        continue;
+      }
+      if (!ALLOWED_PIECE_TYPES.has(file.type)) {
+        skipped.push(`${file.name} (not SVG/PNG/WEBP)`);
+        continue;
+      }
+      if (file.size > MAX_PIECE_FILE_BYTES) {
+        skipped.push(`${file.name} (larger than 1 MB)`);
+        continue;
+      }
       reads.push(
         new Promise((resolve) => {
           const reader = new FileReader();
           reader.onload = () => {
             next[code] = String(reader.result || '');
+            loaded += 1;
+            resolve();
+          };
+          reader.onerror = () => {
+            skipped.push(`${file.name} (could not be read)`);
             resolve();
           };
           reader.readAsDataURL(file);
@@ -108,9 +175,12 @@ export function App() {
       );
     }
     await Promise.all(reads);
-    setCustomPack(next);
-    await dbStorage.saveCustomPiecePack(next);
-    handleUpdateSettings({ pieceSet: 'custom' });
+    if (loaded > 0) {
+      setCustomPack(next);
+      await dbStorage.saveCustomPiecePack(next);
+      handleUpdateSettings({ pieceSet: 'custom' });
+    }
+    return { loaded, skipped };
   };
 
   const handleClearCustomPack = () => {
@@ -142,6 +212,7 @@ export function App() {
         }}
       />
 
+      <Suspense fallback={null}>
       {route === 'puzzles' && (
         <PuzzlesView
           settings={settings}
@@ -165,10 +236,15 @@ export function App() {
           settings={settings}
           customPack={customPack}
           onUpdateSettings={handleUpdateSettings}
-          onUploadCustomPack={(files) => void handleUploadCustomPack(files)}
+          onUploadCustomPack={handleUploadCustomPack}
+          customSoundNames={customSoundNames}
+          onUploadSounds={handleUploadSounds}
+          onClearSounds={handleClearSounds}
           onClearCustomPack={handleClearCustomPack}
         />
       )}
+
+      </Suspense>
 
       {importOpen && (
         <ImportModal

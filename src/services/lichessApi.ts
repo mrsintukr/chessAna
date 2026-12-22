@@ -8,6 +8,7 @@ interface LichessGameJson {
   pgn?: string;
   winner?: 'white' | 'black';
   status?: string;
+  variant?: string;
   opening?: { name?: string };
   players?: {
     white?: { user?: { name?: string }; rating?: number };
@@ -34,6 +35,9 @@ export async function fetchLichessRecentGames(username: string, max = 25): Promi
     try {
       const g = JSON.parse(line) as LichessGameJson;
       if (!g.pgn) continue;
+      // chess.js only supports standard chess; skip variants and games that never started
+      if (g.variant && g.variant !== 'standard' && g.variant !== 'fromPosition') continue;
+      if (g.status === 'aborted' || g.status === 'noStart' || g.status === 'created' || g.status === 'started') continue;
       const result = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '1/2-1/2';
       out.push({
         id: `li_${hashString(g.id)}`,

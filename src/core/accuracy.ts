@@ -37,7 +37,8 @@ export function scoreToWinPct(score: EngineScore, perspective: Color = 'w'): num
 export function formatScore(score: EngineScore | null | undefined): string {
   if (!score) return '0.0';
   if (score.mate !== undefined && score.mate !== null) {
-    if (score.mate === 0) return '0-0';
+    if (score.terminal) return score.mate > 0 ? '1-0' : '0-1';
+    if (score.mate === 0) return '#';
     return score.mate > 0 ? `M${score.mate}` : `-M${Math.abs(score.mate)}`;
   }
   const pawns = (score.cp ?? 0) / 100;
@@ -100,6 +101,11 @@ export function estimateGameRating(accuracy: number, opponentRating?: number): n
   const rawFromAcc = 300 + Math.pow(Math.max(0, accuracy) / 100, 1.55) * 2350;
   const blended = base * 0.45 + rawFromAcc * 0.55;
   return Math.round(Math.max(100, Math.min(3100, blended)) / 25) * 25;
+}
+
+/** Exact score for a position that is already checkmate (White POV). */
+export function checkmatedScore(sideToMoveMated: Color): EngineScore {
+  return { mate: sideToMoveMated === 'w' ? -1 : 1, terminal: true };
 }
 
 export function round1(n: number): number {

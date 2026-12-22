@@ -45,7 +45,13 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged: AppSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    // Snap old/unknown depths to the nearest supported preset
+    const depths = [10, 12, 16, 20];
+    merged.reviewDepth = depths.reduce((a, b) =>
+      Math.abs(b - merged.reviewDepth) < Math.abs(a - merged.reviewDepth) ? b : a,
+    );
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -79,19 +85,48 @@ export function savePuzzleStats(stats: PuzzleStats) {
 
 // Lightweight IndexedDB wrapper for games, reviews, mistake puzzles, and custom piece packs
 const DB_NAME = 'chessana-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+/** Open (once) and reuse a single IndexedDB connection. */
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('games')) db.createObjectStore('games', { keyPath: 'id' });
-      if (!db.objectStoreNames.contains('reviews')) db.createObjectStore('reviews', { keyPath: 'id' });
+      const reviews = db.objectStoreNames.contains('reviews')
+        ? req.transaction!.objectStore('reviews')
+        : db.createObjectStore('reviews', { keyPath: 'id' });
+      if (!reviews.indexNames.contains('pgnHash')) reviews.createIndex('pgnHash', 'pgnHash', { unique: false });
       if (!db.objectStoreNames.contains('mistakes')) db.createObjectStore('mistakes', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Let a newer tab upgrade the schema
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
+  });
+  return dbPromise;
+}
+
+async function idbGetAllByIndex<T>(store: string, index: string, key: IDBValidKey): Promise<T[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).index(index).getAll(key);
+    req.onsuccess = () => resolve((req.result as T[]) || []);
     req.onerror = () => reject(req.error);
   });
 }
@@ -169,8 +204,8 @@ export const dbStorage = {
   },
   async getReviewByHash(pgnHash: string, depth: number): Promise<GameReview | undefined> {
     try {
-      const all = await idbGetAll<GameReview>('reviews');
-      return all.find((r) => r.pgnHash === pgnHash && r.depth >= depth);
+      const matches = await idbGetAllByIndex<GameReview>('reviews', 'pgnHash', pgnHash);
+      return matches.filter((r) => r.depth >= depth).sort((a, b) => b.createdAt - a.createdAt)[0];
     } catch {
       return undefined;
     }
@@ -189,6 +224,21 @@ export const dbStorage = {
       return await idbGetAll<Puzzle>('mistakes');
     } catch {
       return [];
+    }
+  },
+  async saveCustomSounds(sounds: Record<string, ArrayBuffer> | null) {
+    try {
+      if (!sounds) await idbDelete('kv', 'customSounds');
+      else await idbPut('kv', sounds, 'customSounds');
+    } catch {
+      // ignore
+    }
+  },
+  async getCustomSounds(): Promise<Record<string, ArrayBuffer> | null> {
+    try {
+      return (await idbGet<Record<string, ArrayBuffer>>('kv', 'customSounds')) || null;
+    } catch {
+      return null;
     }
   },
   async saveCustomPiecePack(pack: Partial<PieceAssetMap> | null) {

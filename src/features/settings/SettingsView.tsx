@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Upload, Trash2 } from 'lucide-react';
 import type { AppSettings, BoardThemeId, PieceCode, PieceSetId } from '../../core/chessTypes';
 import { BUILTIN_PIECE_SETS, PIECE_CODES, type PieceAssetMap } from '../../assets/pieces';
@@ -15,8 +16,11 @@ interface SettingsViewProps {
   settings: AppSettings;
   customPack: Partial<PieceAssetMap> | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onUploadCustomPack: (files: FileList) => void;
+  onUploadCustomPack: (files: FileList | File[]) => Promise<{ loaded: number; skipped: string[] }>;
   onClearCustomPack: () => void;
+  customSoundNames: string[];
+  onUploadSounds: (files: FileList | File[]) => Promise<{ loaded: number; skipped: string[] }>;
+  onClearSounds: () => void;
 }
 
 export function SettingsView({
@@ -25,8 +29,27 @@ export function SettingsView({
   onUpdateSettings,
   onUploadCustomPack,
   onClearCustomPack,
+  customSoundNames,
+  onUploadSounds,
+  onClearSounds,
 }: SettingsViewProps) {
   const customCount = customPack ? PIECE_CODES.filter((c: PieceCode) => Boolean(customPack[c])).length : 0;
+  const [uploadMsg, setUploadMsg] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [soundMsg, setSoundMsg] = useState('');
+
+  const handleSoundUpload = async (files: FileList | File[]) => {
+    const { loaded, skipped } = await onUploadSounds(files);
+    setSoundMsg(`Loaded ${loaded} sound${loaded === 1 ? '' : 's'}.` + (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''));
+  };
+
+  const handleUpload = async (files: FileList | File[]) => {
+    const { loaded, skipped } = await onUploadCustomPack(files);
+    setUploadMsg(
+      `Loaded ${loaded} piece${loaded === 1 ? '' : 's'}.`
+        + (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : ''),
+    );
+  };
 
   return (
     <main className="page-view">
@@ -88,7 +111,7 @@ export function SettingsView({
         <section>
           <h2 style={{ fontSize: 16, fontWeight: 800, margin: '0 0 12px' }}>Piece Set</h2>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
-            {(['kaneo', 'maestro'] as const).map((id) => {
+            {(['kaneo', 'maestro', 'chessnut'] as const).map((id) => {
               const info = BUILTIN_PIECE_SETS[id];
               const active = settings.pieceSet === id;
               return (
@@ -121,9 +144,20 @@ export function SettingsView({
               );
             })}
 
-            {/* Custom Uploader Card */}
+            {/* Custom Uploader Card (click or drag-and-drop files) */}
             <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                void handleUpload(Array.from(e.dataTransfer.files));
+              }}
               style={{
+                outline: dragOver ? '2px dashed var(--green-hover)' : undefined,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
@@ -148,7 +182,10 @@ export function SettingsView({
                     accept=".svg,.png,.webp"
                     multiple
                     className="sr-only"
-                    onChange={(e) => e.target.files && onUploadCustomPack(e.target.files)}
+                    onChange={(e) => {
+                      if (e.target.files) void handleUpload(e.target.files);
+                      e.target.value = '';
+                    }}
                   />
                 </label>
                 {customCount > 0 && (
@@ -166,6 +203,7 @@ export function SettingsView({
                   </>
                 )}
               </div>
+              {uploadMsg && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{uploadMsg}</div>}
             </div>
           </div>
           <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
@@ -207,6 +245,38 @@ export function SettingsView({
               onClick={() => onUpdateSettings({ soundEnabled: !settings.soundEnabled })}
             />
           </div>
+          <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Custom sound pack
+                <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Audio files named <code>move, capture, castle, check, promote, gameEnd, puzzleCorrect, puzzleWrong</code>{' '}
+                  (.mp3/.wav/.ogg). {customSoundNames.length > 0 ? `${customSoundNames.length} loaded.` : ''}
+                </span>
+              </span>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <label className="btn-secondary" style={{ cursor: 'pointer' }}>
+                  <Upload size={14} /> Upload
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      if (e.target.files) void handleSoundUpload(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {customSoundNames.length > 0 && (
+                  <button type="button" className="btn-icon" onClick={onClearSounds} title="Remove custom sounds">
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+            {soundMsg && <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{soundMsg}</span>}
+          </div>
           <div className="toggle-row">
             <span>Show top engine arrow in Analysis</span>
             <button
@@ -238,7 +308,8 @@ export function SettingsView({
             >
               <option value={10}>Fast (depth 10)</option>
               <option value={12}>Standard (depth 12)</option>
-              <option value={15}>Deep (depth 15)</option>
+              <option value={16}>Deep (depth 16)</option>
+              <option value={20}>Maximum (depth 20)</option>
             </select>
           </div>
 

@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { computeGameAccuracy, formatScore, moveAccuracyFromLoss, scoreToWinPct } from '../accuracy';
 import { classifyMove } from '../classifier';
-import { detectOpening, isKnownBookLine } from '../eco';
+import { detectOpening, detectOpeningFromFen, isKnownBookLine, loadEco } from '../eco';
+
+beforeAll(async () => {
+  await loadEco();
+});
 import { parseGamePgn, splitMultiPgn } from '../pgn';
 import { updatePuzzleRating } from '../rating';
 import { addMoveToTree, buildTreeFromSans, deleteBranch, exportTreeToPgn, promoteVariation } from '../variationTree';
@@ -124,6 +128,19 @@ describe('variationTree & PGN', () => {
     expect(isKnownBookLine(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'])).toBe(true);
     expect(detectOpening(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6'])?.name).toContain('Najdorf');
   });
+
+  it('recognises transpositions and rejects nonsense lines', () => {
+    const viaKnight = detectOpening(['Nf3', 'd5', 'd4']);
+    const viaPawn = detectOpening(['d4', 'd5', 'Nf3']);
+    expect(viaKnight).not.toBeNull();
+    expect(viaKnight).toEqual(viaPawn);
+    expect(viaKnight?.eco).toBe('D02');
+    expect(isKnownBookLine(['Nf3', 'd5', 'd4'])).toBe(true);
+    expect(detectOpeningFromFen('rnbqkbnr/ppp1pppp/8/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R b KQkq - 1 2')).toEqual(viaPawn);
+    expect(isKnownBookLine(['a4'])).toBe(true);
+    expect(isKnownBookLine(['a4', 'h5', 'Ra3'])).toBe(false);
+    expect(isKnownBookLine(['e4', 'e5', 'Xx9'])).toBe(false);
+  });
 });
 
 describe('UCI parser & rating', () => {
@@ -163,5 +180,37 @@ describe('built-in puzzle pack integrity', () => {
         expect(played, `Invalid solution move ${mv} in ${p.id}`).not.toBeNull();
       }
     }
+  });
+
+  const playUci = (chess: Chess, uci: string) => {
+    try {
+      return chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
+    } catch {
+      return null;
+    }
+  };
+  const MATE_THEMES = new Set(['mateIn1', 'mateIn2', 'mateIn3', 'backRankMate', 'smotheredMate']);
+
+  it('has odd-length solutions ending on the user move', () => {
+    for (const p of BUILTIN_PUZZLES) {
+      expect(p.moves.length % 2, `Even solution length in ${p.id}`).toBe(1);
+    }
+  });
+
+  it('ends in checkmate for every mate-themed puzzle', () => {
+    for (const p of BUILTIN_PUZZLES) {
+      if (!p.themes.some((t) => MATE_THEMES.has(t))) continue;
+      const chess = new Chess(p.fen);
+      if (p.setupMove) expect(playUci(chess, p.setupMove), `Invalid setup move in ${p.id}`).not.toBeNull();
+      for (const mv of p.moves) expect(playUci(chess, mv), `Invalid move ${mv} in ${p.id}`).not.toBeNull();
+      expect(chess.isCheckmate(), `No checkmate at end of ${p.id}`).toBe(true);
+    }
+  });
+
+  it('has at least 300 puzzles spanning beginner to expert ratings', () => {
+    expect(BUILTIN_PUZZLES.length).toBeGreaterThanOrEqual(300);
+    expect(new Set(BUILTIN_PUZZLES.map((p) => p.id)).size).toBe(BUILTIN_PUZZLES.length);
+    expect(BUILTIN_PUZZLES.some((p) => p.rating < 900)).toBe(true);
+    expect(BUILTIN_PUZZLES.some((p) => p.rating > 2000)).toBe(true);
   });
 });

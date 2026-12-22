@@ -27,6 +27,20 @@ import maestroBR from './maestro/bR.svg?inline';
 import maestroBQ from './maestro/bQ.svg?inline';
 import maestroBK from './maestro/bK.svg?inline';
 
+// Apache-2.0 Chessnut set by Alexis Luengas (see LICENSE_CHESSNUT.txt)
+import chessnutWP from './chessnut/wP.svg?inline';
+import chessnutWN from './chessnut/wN.svg?inline';
+import chessnutWB from './chessnut/wB.svg?inline';
+import chessnutWR from './chessnut/wR.svg?inline';
+import chessnutWQ from './chessnut/wQ.svg?inline';
+import chessnutWK from './chessnut/wK.svg?inline';
+import chessnutBP from './chessnut/bP.svg?inline';
+import chessnutBN from './chessnut/bN.svg?inline';
+import chessnutBB from './chessnut/bB.svg?inline';
+import chessnutBR from './chessnut/bR.svg?inline';
+import chessnutBQ from './chessnut/bQ.svg?inline';
+import chessnutBK from './chessnut/bK.svg?inline';
+
 export type PieceAssetMap = Record<PieceCode, string>;
 
 export const BUILTIN_PIECE_SETS: Record<BuiltinPieceSetId, { name: string; subtitle: string; assets: PieceAssetMap }> = {
@@ -66,6 +80,24 @@ export const BUILTIN_PIECE_SETS: Record<BuiltinPieceSetId, { name: string; subti
       bK: maestroBK,
     },
   },
+  chessnut: {
+    name: 'Modern Flat (Chessnut)',
+    subtitle: 'Clean, friendly flat design · Apache-2.0',
+    assets: {
+      wP: chessnutWP,
+      wN: chessnutWN,
+      wB: chessnutWB,
+      wR: chessnutWR,
+      wQ: chessnutWQ,
+      wK: chessnutWK,
+      bP: chessnutBP,
+      bN: chessnutBN,
+      bB: chessnutBB,
+      bR: chessnutBR,
+      bQ: chessnutBQ,
+      bK: chessnutBK,
+    },
+  },
 };
 
 export const PIECE_CODES: PieceCode[] = ['wP', 'wN', 'wB', 'wR', 'wQ', 'wK', 'bP', 'bN', 'bB', 'bR', 'bQ', 'bK'];
@@ -88,5 +120,6 @@ export function getPieceAssets(pieceSet: PieceSetId, customPack?: Partial<PieceA
       bK: customPack.bK || fallback.bK,
     };
   }
-  return BUILTIN_PIECE_SETS[pieceSet === 'maestro' ? 'maestro' : 'kaneo'].assets;
+  if (pieceSet === 'custom') return fallback;
+  return (BUILTIN_PIECE_SETS[pieceSet] ?? BUILTIN_PIECE_SETS.kaneo).assets;
 }

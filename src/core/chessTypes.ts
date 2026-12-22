@@ -3,7 +3,7 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PieceCode = `${Color}${'P' | 'N' | 'B' | 'R' | 'Q' | 'K'}`;
 
 export type BoardThemeId = 'green' | 'brown' | 'blue' | 'icy' | 'walnut' | 'tournament';
-export type BuiltinPieceSetId = 'kaneo' | 'maestro';
+export type BuiltinPieceSetId = 'kaneo' | 'maestro' | 'chessnut';
 export type PieceSetId = BuiltinPieceSetId | 'custom';
 
 export type MoveClassification =
@@ -24,6 +24,8 @@ export interface EngineScore {
   cp?: number;
   /** Mate in N moves from White's perspective (positive = White mates) */
   mate?: number;
+  /** Position is already checkmate (mate sign tells who won); displayed as a result, not "M1" */
+  terminal?: boolean;
 }
 
 export interface EngineLine {
@@ -50,6 +52,8 @@ export interface AnalyzedMove {
   bestMoveUci: string;
   bestMoveSan: string;
   bestLineUci: string[];
+  /** Engine's best line for the opponent after the played move */
+  refutationUci?: string[];
   secondBestEval?: EngineScore; // White POV
   winPctBefore: number; // Mover POV (0..100)
   winPctAfter: number;  // Mover POV (0..100)
@@ -154,7 +158,11 @@ export type PuzzleTheme =
   | 'endgame'
   | 'promotion'
   | 'smotheredMate'
-  | 'hangingPiece';
+  | 'hangingPiece'
+  | 'quietMove'
+  | 'defensiveMove'
+  | 'attraction'
+  | 'trappedPiece';
 
 export interface Puzzle {
   id: string;

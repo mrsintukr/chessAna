@@ -6,6 +6,7 @@ interface ChessComGame {
   pgn?: string;
   end_time: number;
   time_class?: string;
+  rules?: string;
   white: { username: string; rating: number; result: string };
   black: { username: string; rating: number; result: string };
   accuracies?: { white?: number; black?: number };
@@ -46,7 +47,8 @@ export async function fetchChessComRecentGames(username: string, limit = 25): Pr
     const gData = (await gRes.json()) as { games?: ChessComGame[] };
     const games = (gData.games || []).slice().reverse();
     for (const g of games) {
-      if (!g.pgn) continue;
+      // chess.js only supports standard chess (no Chess960, Crazyhouse, etc.)
+      if (!g.pgn || (g.rules && g.rules !== 'chess')) continue;
       const headers = parsePgnHeaders(g.pgn);
       out.push({
         id: `cc_${hashString(g.url)}`,

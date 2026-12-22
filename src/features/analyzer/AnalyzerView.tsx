@@ -14,19 +14,21 @@ import type {
   SavedGame,
 } from '../../core/chessTypes';
 import type { PieceAssetMap } from '../../assets/pieces';
-import { formatScore } from '../../core/accuracy';
+import { checkmatedScore, formatScore, scoreToWinPct } from '../../core/accuracy';
 import { chessAudio } from '../../core/audio';
-import { detectOpening } from '../../core/eco';
+import { detectOpening, isEcoLoaded, loadEco } from '../../core/eco';
 import { computeMaterialSummary, hashString, parseGamePgn } from '../../core/pgn';
 import { dbStorage } from '../../core/storage';
 import {
   addMoveToTree,
+  buildTreeFromPgn,
   buildTreeFromSans,
   createMoveTree,
   deleteBranch,
   exportTreeToPgn,
   getMainLine,
   getPathToNode,
+  promoteVariation,
   type MoveTree,
 } from '../../core/variationTree';
 import { runGameReview } from '../../engine/gameReviewer';
@@ -43,6 +45,8 @@ import { ReviewReportCard } from './ReviewReportCard';
 import './Analyzer.css';
 
 type PanelTab = 'report' | 'review' | 'analysis';
+
+const STANDARD_START_FEN = new Chess().fen();
 
 interface AnalyzerViewProps {
   mode: 'review' | 'analyze';
@@ -75,6 +79,7 @@ export function AnalyzerView({
   const [flipped, setFlipped] = useState(false);
   const [tab, setTab] = useState<PanelTab>(mode === 'review' ? 'report' : 'analysis');
   const [isPlaying, setIsPlaying] = useState(false);
+  const [linePlayback, setLinePlayback] = useState<string[] | null>(null);
 
   // Batch review state
   const [review, setReview] = useState<GameReview | null>(null);
@@ -90,7 +95,11 @@ export function AnalyzerView({
   // Retry Mistakes state
   const [retryQueue, setRetryQueue] = useState<number[]>([]);
   const [retryIdx, setRetryIdx] = useState(0);
-  const [retryFeedback, setRetryFeedback] = useState<'none' | 'correct' | 'wrong'>('none');
+  const [retryFeedback, setRetryFeedback] = useState<'none' | 'checking' | 'correct' | 'wrong'>('none');
+  const [retryFen, setRetryFen] = useState<string | null>(null);
+  const [retryMove, setRetryMove] = useState<{ from: string; to: string } | null>(null);
+  const [retryNote, setRetryNote] = useState('');
+  const retryTimerRef = useRef<number | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
 
   // Live Stockfish Analysis state
@@ -101,9 +110,13 @@ export function AnalyzerView({
   const [showBestArrow, setShowBestArrow] = useState(false);
   const engineRef = useRef<StockfishClient | null>(null);
   const lastHandledNonce = useRef<number>(0);
+  const reviewDepthRef = useRef(settings.reviewDepth);
+  reviewDepthRef.current = settings.reviewDepth;
 
+  // Switch tabs only when the route changes, not when a review arrives
   useEffect(() => {
     setTab(mode === 'review' ? (review ? 'report' : 'review') : 'analysis');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   // Load incoming game
@@ -115,10 +128,11 @@ export function AnalyzerView({
     setRetryQueue([]);
     setRetryFeedback('none');
     setShowBestArrow(false);
+      setLinePlayback(null);
 
     try {
       const parsed = parseGamePgn(activeGame.pgn);
-      const { tree: nextTree } = buildTreeFromSans(parsed.sans, parsed.startFen);
+      const nextTree = buildTreeFromPgn(activeGame.pgn) ?? buildTreeFromSans(parsed.sans, parsed.startFen).tree;
       setTree(nextTree);
       setHeaders(parsed.headers);
       setCurrentNodeId(nextTree.rootId);
@@ -126,7 +140,7 @@ export function AnalyzerView({
 
       // Check IndexedDB cache for completed review
       const pgnHash = hashString(activeGame.pgn.trim());
-      void dbStorage.getReviewByHash(pgnHash, settings.reviewDepth).then((cached) => {
+      void dbStorage.getReviewByHash(pgnHash, reviewDepthRef.current).then((cached) => {
         if (cached) {
           setReview(cached);
           setTab('report');
@@ -135,7 +149,7 @@ export function AnalyzerView({
     } catch {
       setReviewError('Could not load this PGN.');
     }
-  }, [activeGame, settings.reviewDepth]);
+  }, [activeGame]);
 
   // Load incoming custom FEN
   useEffect(() => {
@@ -160,14 +174,27 @@ export function AnalyzerView({
   }, [mainLine]);
 
   const pathSans = useMemo(() => getPathToNode(tree, currentNodeId).map((n) => n.san), [tree, currentNodeId]);
-  const currentOpening = useMemo(() => detectOpening(pathSans), [pathSans]);
+  const [ecoLoaded, setEcoLoaded] = useState(isEcoLoaded);
+  useEffect(() => {
+    void loadEco().then(() => setEcoLoaded(true));
+  }, []);
+  // ECO lines start from the standard position; skip lookups for custom FEN starts
+  const isStandardStart = tree.startFen === STANDARD_START_FEN;
+  const currentOpening = useMemo(
+    () => (ecoLoaded && isStandardStart ? detectOpening(pathSans) : null),
+    [pathSans, ecoLoaded, isStandardStart],
+  );
 
   const analyzedMoveByPly = useMemo(() => {
     const map = new Map<number, AnalyzedMove>();
     const list = review ? review.moves : reviewProgress.partial;
-    for (const m of list) map.set(m.ply, m);
+    for (const m of list) {
+      // Ignore stale entries if the mainline was changed (e.g. a variation was promoted)
+      const nodeId = mainLineByPly.get(m.ply);
+      if (nodeId && tree.nodes[nodeId]?.uci === m.uci) map.set(m.ply, m);
+    }
     return map;
-  }, [review, reviewProgress.partial]);
+  }, [review, reviewProgress.partial, mainLineByPly, tree.nodes]);
 
   const classificationsByPly = useMemo(() => {
     const map = new Map<number, MoveClassification>();
@@ -271,7 +298,7 @@ export function AnalyzerView({
       void client
         .analyze({
           fen: currentFen,
-          depth: Math.max(14, settings.reviewDepth),
+          depth: Math.max(18, settings.reviewDepth + 4),
           multipv: settings.engineLines,
           onUpdate: (lines) => {
             if (!cancelled) setLiveLines(lines);
@@ -335,16 +362,72 @@ export function AnalyzerView({
       if (retryQueue.length > 0) {
         const targetPly = retryQueue[retryIdx];
         const target = review?.moves.find((m) => m.ply === targetPly);
-        if (!target) return false;
-        if (moveUci === target.bestMoveUci) {
+        if (!target || retryFeedback === 'checking' || retryFeedback === 'correct') return false;
+        const probe = new Chess(target.fenBefore);
+        let played;
+        try {
+          played = probe.move(move);
+        } catch {
+          return false;
+        }
+        if (!played) return false;
+
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        setRetryFen(probe.fen());
+        setRetryMove({ from: played.from, to: played.to });
+
+        const accept = (note: string) => {
           setRetryFeedback('correct');
+          setRetryNote(note);
           chessAudio.play('puzzleCorrect');
+        };
+        const reject = (note: string) => {
+          setRetryFeedback('wrong');
+          setRetryNote(note);
+          setShakeKey((k) => k + 1);
+          chessAudio.play('puzzleWrong');
+          retryTimerRef.current = window.setTimeout(() => {
+            setRetryFen(null);
+            setRetryMove(null);
+            setRetryFeedback('none');
+          }, 650);
+        };
+
+        if (moveUci === target.bestMoveUci || probe.isCheckmate()) {
+          accept(`${played.san} is the best move.`);
           return true;
         }
-        setRetryFeedback('wrong');
-        setShakeKey((k) => k + 1);
-        chessAudio.play('puzzleWrong');
-        return false;
+        if (moveUci === target.uci) {
+          reject(`${played.san} is the move played in the game. Try something else.`);
+          return true;
+        }
+
+        // Any move that keeps (almost) the engine's evaluation is accepted
+        setRetryFeedback('checking');
+        setRetryNote('Checking your move…');
+        const client = engineRef.current || new StockfishClient();
+        engineRef.current = client;
+        const fenAfter = probe.fen();
+        void client
+          .analyze({ fen: fenAfter, depth: Math.max(12, settings.reviewDepth), multipv: 1 })
+          .then((res) => {
+            if (res.aborted) {
+              setRetryFeedback('none');
+              setRetryFen(null);
+              setRetryMove(null);
+              return;
+            }
+            const after = res.lines[0]?.score ?? (probe.isDraw() ? { cp: 0 } : undefined);
+            if (!after) {
+              reject('Could not evaluate that move.');
+              return;
+            }
+            const loss = scoreToWinPct(target.evalBefore, target.color) - scoreToWinPct(after, target.color);
+            if (loss <= 4) accept(`${played.san} works too — almost as good as ${target.bestMoveSan}.`);
+            else reject(`${played.san} is not good enough (${formatScore(after)}). Try again.`);
+          })
+          .catch(() => reject('Engine unavailable.'));
+        return true;
       }
 
       const added = addMoveToTree(tree, currentNodeId, move);
@@ -352,10 +435,11 @@ export function AnalyzerView({
       setTree(added.tree);
       setCurrentNodeId(added.nodeId);
       setShowBestArrow(false);
+      setLinePlayback(null);
       playSoundForMove(added);
       return true;
     },
-    [retryQueue, retryIdx, review, tree, currentNodeId],
+    [retryQueue, retryIdx, retryFeedback, review, tree, currentNodeId, settings.reviewDepth],
   );
 
   // Navigation helpers
@@ -367,6 +451,7 @@ export function AnalyzerView({
         if (targetId) setCurrentNodeId(targetId);
       }
       setShowBestArrow(false);
+      setLinePlayback(null);
     },
     [tree.rootId, mainLineByPly],
   );
@@ -375,6 +460,7 @@ export function AnalyzerView({
     if (currentNode.parentId) {
       setCurrentNodeId(currentNode.parentId);
       setShowBestArrow(false);
+      setLinePlayback(null);
     }
   }, [currentNode.parentId]);
 
@@ -382,18 +468,21 @@ export function AnalyzerView({
     if (currentNode.children.length > 0) {
       setCurrentNodeId(currentNode.children[0]);
       setShowBestArrow(false);
+      setLinePlayback(null);
     }
   }, [currentNode.children]);
 
   const goFirst = useCallback(() => {
     setCurrentNodeId(tree.rootId);
     setShowBestArrow(false);
+      setLinePlayback(null);
   }, [tree.rootId]);
 
   const goLast = useCallback(() => {
     const last = mainLine[mainLine.length - 1];
     if (last) setCurrentNodeId(last.id);
     setShowBestArrow(false);
+      setLinePlayback(null);
   }, [mainLine]);
 
   // Keyboard shortcuts
@@ -404,8 +493,8 @@ export function AnalyzerView({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); goPrev(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); goNext(); }
-      else if (e.key === 'Home') { e.preventDefault(); goFirst(); }
-      else if (e.key === 'End') { e.preventDefault(); goLast(); }
+      else if (e.key === 'Home' || e.key === 'ArrowUp') { e.preventDefault(); goFirst(); }
+      else if (e.key === 'End' || e.key === 'ArrowDown') { e.preventDefault(); goLast(); }
       else if (e.key === 'f' || e.key === 'F') setFlipped((v) => !v);
       else if (e.key === ' ') { e.preventDefault(); setIsPlaying((p) => !p); }
     };
@@ -424,6 +513,14 @@ export function AnalyzerView({
   };
 
   // Retry Mistakes workflow
+  const resetRetryAttempt = () => {
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    setRetryFeedback('none');
+    setRetryFen(null);
+    setRetryMove(null);
+    setRetryNote('');
+  };
+
   const startRetryMistakes = () => {
     if (!review) return;
     const queue = review.moves
@@ -432,23 +529,62 @@ export function AnalyzerView({
     if (queue.length === 0) return;
     setRetryQueue(queue);
     setRetryIdx(0);
-    setRetryFeedback('none');
+    resetRetryAttempt();
     goToPly(queue[0] - 1);
     setTab('review');
   };
 
   const advanceRetry = () => {
     const nextIdx = retryIdx + 1;
+    resetRetryAttempt();
     if (nextIdx >= retryQueue.length) {
       setRetryQueue([]);
-      setRetryFeedback('none');
       setTab('report');
     } else {
       setRetryIdx(nextIdx);
-      setRetryFeedback('none');
       goToPly(retryQueue[nextIdx] - 1);
     }
   };
+
+  const exitRetry = () => {
+    resetRetryAttempt();
+    setRetryQueue([]);
+  };
+
+  /** Add an engine line as a variation from `fromNodeId` and animate through it. */
+  const playEngineLine = (fromNodeId: string, line: string[], maxPlies = 8) => {
+    let nextTree = tree;
+    let parentId = fromNodeId;
+    const ids: string[] = [];
+    for (const uci of line.slice(0, maxPlies)) {
+      const added = addMoveToTree(nextTree, parentId, {
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.slice(4) || undefined,
+      });
+      if (!added) break;
+      nextTree = added.tree;
+      parentId = added.nodeId;
+      ids.push(added.nodeId);
+    }
+    if (ids.length === 0) return;
+    setTree(nextTree);
+    setIsPlaying(false);
+    setCurrentNodeId(ids[0]);
+    setShowBestArrow(false);
+      setLinePlayback(null);
+    setLinePlayback(ids.slice(1));
+  };
+
+  // Step through an engine line shown with "Show Follow-Up" / "Show Refutation"
+  useEffect(() => {
+    if (!linePlayback || linePlayback.length === 0) return;
+    const id = window.setTimeout(() => {
+      setCurrentNodeId(linePlayback[0]);
+      setLinePlayback(linePlayback.slice(1));
+    }, 650);
+    return () => window.clearTimeout(id);
+  }, [linePlayback]);
 
   const handleCopyPgn = () => {
     const pgn = exportTreeToPgn(tree, headers);
@@ -464,13 +600,26 @@ export function AnalyzerView({
     }
   };
 
+  const handlePromoteVariation = (nodeId: string) => {
+    setTree(promoteVariation(tree, nodeId));
+  };
+
   // Determine eval bar score
+  const currentIsCheckmate = useMemo(() => {
+    try {
+      return new Chess(currentFen).isCheckmate();
+    } catch {
+      return false;
+    }
+  }, [currentFen]);
+
   const displayEval: EngineScore = useMemo(() => {
+    if (currentIsCheckmate) return checkmatedScore(currentFen.split(' ')[1] === 'b' ? 'b' : 'w');
     if (tab === 'analysis' && liveLines[0]) return liveLines[0].score;
     if (currentAnalyzed) return currentAnalyzed.evalAfter;
     if (liveLines[0]) return liveLines[0].score;
     return { cp: 0 };
-  }, [tab, liveLines, currentAnalyzed]);
+  }, [currentIsCheckmate, currentFen, tab, liveLines, currentAnalyzed]);
 
   // Compute arrows (top engine move or best move overlay)
   const engineArrows: BoardArrow[] = useMemo(() => {
@@ -509,30 +658,28 @@ export function AnalyzerView({
 
   // Corner badge on board
   const boardBadge: BoardBadge | null = useMemo(() => {
-    if (retryQueue.length > 0 && retryFeedback !== 'none') {
-      const target = review?.moves.find((m) => m.ply === retryQueue[retryIdx]);
-      if (target) {
-        return {
-          square: target.bestMoveUci.slice(2, 4),
-          classification: retryFeedback === 'correct' ? 'correct' : 'wrong',
-        };
+    if (retryQueue.length > 0) {
+      if (retryMove && (retryFeedback === 'correct' || retryFeedback === 'wrong')) {
+        return { square: retryMove.to, classification: retryFeedback };
       }
+      return null;
     }
     if (currentAnalyzed && currentNode.to) {
       return { square: currentNode.to, classification: currentAnalyzed.classification };
     }
     return null;
-  }, [retryQueue, retryIdx, retryFeedback, review, currentAnalyzed, currentNode.to]);
+  }, [retryQueue.length, retryMove, retryFeedback, currentAnalyzed, currentNode.to]);
 
   // Captured material bars
-  const mat = useMemo(() => computeMaterialSummary(currentFen), [currentFen]);
+  const currentRetryTarget = retryQueue.length > 0 ? review?.moves.find((m) => m.ply === retryQueue[retryIdx]) : undefined;
+  const displayFen = currentRetryTarget && retryFen ? retryFen : currentFen;
+  const mat = useMemo(() => computeMaterialSummary(displayFen), [displayFen]);
   const topColor = flipped ? 'w' : 'b';
   const bottomColor = flipped ? 'b' : 'w';
 
-  const currentRetryTarget = retryQueue.length > 0 ? review?.moves.find((m) => m.ply === retryQueue[retryIdx]) : undefined;
-  const displayFen = currentRetryTarget && retryFeedback === 'correct' ? new Chess(currentRetryTarget.fenBefore).fen() : currentFen;
-  const lastMoveHighlight =
-    currentNode.id !== tree.rootId && currentNode.from && currentNode.to
+  const lastMoveHighlight = retryMove
+    ? retryMove
+    : currentNode.id !== tree.rootId && currentNode.from && currentNode.to
       ? { from: currentNode.from, to: currentNode.to }
       : null;
 
@@ -559,7 +706,7 @@ export function AnalyzerView({
               fen={displayFen}
               flipped={flipped}
               assets={assets}
-              interactive={!reviewing}
+              interactive={!reviewing && !(retryQueue.length > 0 && (retryFeedback === 'checking' || retryFeedback === 'correct'))}
               allowedColor={currentRetryTarget ? currentRetryTarget.color : 'both'}
               showCoordinates={settings.showCoordinates}
               showLegalMoves={settings.showLegalMoves}
@@ -618,16 +765,21 @@ export function AnalyzerView({
               <span>
                 Retry {retryIdx + 1}/{retryQueue.length}: Find a better move than{' '}
                 <strong style={{ color: '#fff' }}>{currentRetryTarget.san}</strong>
+                {retryNote && (
+                  <span style={{ display: 'block', marginTop: 4, fontSize: 12, opacity: 0.9 }}>{retryNote}</span>
+                )}
               </span>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  style={{ color: '#fff', fontSize: 11, padding: '3px 7px' }}
-                  onClick={() => setShowBestArrow(true)}
-                >
-                  Hint
-                </button>
+                {retryFeedback !== 'correct' && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ color: '#fff', fontSize: 11, padding: '3px 7px' }}
+                    onClick={() => setShowBestArrow(true)}
+                  >
+                    Hint
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-ghost"
@@ -635,6 +787,14 @@ export function AnalyzerView({
                   onClick={advanceRetry}
                 >
                   {retryFeedback === 'correct' ? 'Next →' : 'Skip'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ color: '#fff', fontSize: 11, padding: '3px 7px' }}
+                  onClick={exitRetry}
+                >
+                  Exit
                 </button>
               </div>
             </div>
@@ -716,16 +876,43 @@ export function AnalyzerView({
                       <span className="coach-eval-pill">{formatScore(currentAnalyzed.evalAfter)}</span>
                     </div>
                     <p className="coach-comment">{currentAnalyzed.comment}</p>
-                    {currentAnalyzed.bestMoveUci && currentAnalyzed.bestMoveUci !== currentAnalyzed.uci && (
+                    {retryQueue.length === 0 &&
+                      ((currentAnalyzed.bestMoveUci && currentAnalyzed.bestMoveUci !== currentAnalyzed.uci) ||
+                        (currentAnalyzed.refutationUci?.length ?? 0) > 0) && (
                       <div className="coach-actions">
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: '5px 10px', fontSize: 12 }}
-                          onClick={() => setShowBestArrow((v) => !v)}
-                        >
-                          {showBestArrow ? 'Hide Best' : `Show Best (${currentAnalyzed.bestMoveSan})`}
-                        </button>
+                        {currentAnalyzed.bestMoveUci && currentAnalyzed.bestMoveUci !== currentAnalyzed.uci && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: 12 }}
+                              onClick={() => setShowBestArrow((v) => !v)}
+                            >
+                              {showBestArrow ? 'Hide Best' : `Show Best (${currentAnalyzed.bestMoveSan})`}
+                            </button>
+                            {currentNode.parentId && currentAnalyzed.bestLineUci.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: '5px 10px', fontSize: 12 }}
+                                onClick={() => playEngineLine(currentNode.parentId!, currentAnalyzed.bestLineUci)}
+                              >
+                                Show Follow-Up
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {['inaccuracy', 'mistake', 'miss', 'blunder'].includes(currentAnalyzed.classification) &&
+                          (currentAnalyzed.refutationUci?.length ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: 12 }}
+                              onClick={() => playEngineLine(currentNode.id, currentAnalyzed.refutationUci!)}
+                            >
+                              Show Refutation
+                            </button>
+                          )}
                       </div>
                     )}
                   </div>
@@ -749,8 +936,10 @@ export function AnalyzerView({
                 onSelectNode={(id) => {
                   setCurrentNodeId(id);
                   setShowBestArrow(false);
+      setLinePlayback(null);
                 }}
                 onDeleteVariation={handleDeleteVariation}
+                onPromoteVariation={handlePromoteVariation}
               />
             </>
           )}
@@ -787,8 +976,10 @@ export function AnalyzerView({
                 onSelectNode={(id) => {
                   setCurrentNodeId(id);
                   setShowBestArrow(false);
+      setLinePlayback(null);
                 }}
                 onDeleteVariation={handleDeleteVariation}
+                onPromoteVariation={handlePromoteVariation}
               />
             </>
           )}

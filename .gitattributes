@@ -1,0 +1,2 @@
+# Engine files are copied from node_modules by postinstall; keep them byte-exact
+public/engine/* binary

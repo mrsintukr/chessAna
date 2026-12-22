@@ -1,5 +1,5 @@
 // Crisp Web Audio API wooden chess sound synthesizer (zero external MP3 dependency)
-type SoundEvent =
+export type SoundEvent =
   | 'move'
   | 'capture'
   | 'castle'
@@ -10,8 +10,21 @@ type SoundEvent =
   | 'puzzleWrong'
   | 'notify';
 
+export const SOUND_EVENTS: SoundEvent[] = [
+  'move',
+  'capture',
+  'castle',
+  'check',
+  'promote',
+  'gameEnd',
+  'puzzleCorrect',
+  'puzzleWrong',
+  'notify',
+];
+
 class ChessAudioEngine {
   private ctx: AudioContext | null = null;
+  private customBuffers = new Map<SoundEvent, AudioBuffer>();
   public enabled = true;
   public volume = 0.7;
 
@@ -91,9 +104,53 @@ class ChessAudioEngine {
     osc.stop(t + duration + 0.03);
   }
 
+  private getContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+    }
+    return this.ctx;
+  }
+
+  /** Register a custom sample (mp3/wav/ogg bytes) that replaces the synthesized sound. */
+  async setCustomSound(event: SoundEvent, data: ArrayBuffer): Promise<boolean> {
+    const ctx = this.getContext();
+    if (!ctx) return false;
+    try {
+      // decodeAudioData detaches the buffer, so decode a copy and keep the original for storage
+      const buffer = await ctx.decodeAudioData(data.slice(0));
+      this.customBuffers.set(event, buffer);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  clearCustomSounds() {
+    this.customBuffers.clear();
+  }
+
+  get customSoundCount(): number {
+    return this.customBuffers.size;
+  }
+
   play(event: SoundEvent) {
     const ctx = this.ensureContext();
     if (!ctx) return;
+
+    const custom = this.customBuffers.get(event);
+    if (custom) {
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      gain.gain.value = this.volume;
+      src.buffer = custom;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start();
+      return;
+    }
 
     switch (event) {
       case 'move':

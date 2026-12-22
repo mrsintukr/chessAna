@@ -183,6 +183,19 @@
   transition: none !important;
 }
 
+.board-piece.is-captured {
+  animation: piece-capture-fade var(--dur-piece) ease-out forwards;
+}
+
+@keyframes piece-capture-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .board-piece img {
   width: 100%;
   height: 100%;

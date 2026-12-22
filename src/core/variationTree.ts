@@ -23,6 +23,7 @@ export interface MoveTree {
 }
 
 let nodeSeq = 0;
+const DEFAULT_START_FEN = new Chess().fen();
 function nextNodeId(): string {
   nodeSeq += 1;
   return `n_${nodeSeq}`;
@@ -248,8 +249,13 @@ function serializeBranch(tree: MoveTree, startId: string, forceMoveNum: boolean)
   return parts.join(' ');
 }
 
+function escapeHeader(v: string): string {
+  return v.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 export function exportTreeToPgn(tree: MoveTree, headers: GameHeaders = {}): string {
-  const headerLines = Object.entries({
+  const isStandardStart = tree.startFen === DEFAULT_START_FEN;
+  const merged: GameHeaders = {
     Event: headers.Event || 'ChessAna Analysis',
     Site: headers.Site || 'ChessAna',
     Date: headers.Date || new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
@@ -257,12 +263,92 @@ export function exportTreeToPgn(tree: MoveTree, headers: GameHeaders = {}): stri
     Black: headers.Black || 'Black',
     Result: headers.Result || '*',
     ...headers,
-  })
+  };
+  if (isStandardStart) {
+    delete merged.SetUp;
+    delete merged.FEN;
+  } else {
+    merged.SetUp = '1';
+    merged.FEN = tree.startFen;
+  }
+  const headerLines = Object.entries(merged)
     .filter(([, v]) => v !== undefined && v !== '')
-    .map(([k, v]) => `[${k} "${v}"]`);
+    .map(([k, v]) => `[${k} "${escapeHeader(String(v))}"]`);
 
   const root = tree.nodes[tree.rootId];
   const body = root.children[0] ? serializeBranch(tree, root.children[0], true) : '';
-  const result = headers.Result || '*';
+  const result = merged.Result || '*';
   return `${headerLines.join('\n')}\n\n${body}${body ? ' ' : ''}${result}`;
+}
+
+/**
+ * Parse PGN movetext including comments and nested variations (RAV) into a MoveTree.
+ * NAGs are ignored. Returns null if the mainline cannot be replayed.
+ */
+export function buildTreeFromPgn(pgn: string): MoveTree | null {
+  const headerRe = /\[([A-Za-z0-9_]+)\s+"((?:[^"\\]|\\.)*)"\]/g;
+  const headers: Record<string, string> = {};
+  let m: RegExpExecArray | null;
+  while ((m = headerRe.exec(pgn)) !== null) headers[m[1]] = m[2];
+  const movetext = pgn.replace(headerRe, ' ');
+
+  let tree: MoveTree;
+  try {
+    tree = createMoveTree(headers.FEN ? new Chess(headers.FEN).fen() : undefined);
+  } catch {
+    return null;
+  }
+
+  const tokenRe = /\{([^}]*)\}|;[^\n]*|\(|\)|\$\d+|\d+\.(?:\.\.)?|1-0|0-1|1\/2-1\/2|\*|[^\s(){};]+/g;
+  // Stack entries: the node a variation branches from (parent of the move it replaces)
+  const stack: Array<{ current: string; lastParent: string }> = [];
+  let current = tree.rootId;
+  let lastParent = tree.rootId;
+
+  let t: RegExpExecArray | null;
+  while ((t = tokenRe.exec(movetext)) !== null) {
+    const tok = t[0];
+    if (t[1] !== undefined) {
+      const text = t[1].replace(/\[%[^\]]*\]/g, '').trim();
+      if (text && current !== tree.rootId) {
+        const node = tree.nodes[current];
+        tree.nodes[current] = { ...node, comment: node.comment ? `${node.comment} ${text}` : text };
+      }
+      continue;
+    }
+    if (tok.startsWith(';') || tok.startsWith('$') || /^\d+\.(\.\.)?$/.test(tok)) continue;
+    if (tok === '1-0' || tok === '0-1' || tok === '1/2-1/2' || tok === '*') continue;
+    if (tok === '(') {
+      stack.push({ current, lastParent });
+      current = lastParent;
+      continue;
+    }
+    if (tok === ')') {
+      const top = stack.pop();
+      if (top) {
+        current = top.current;
+        lastParent = top.lastParent;
+      }
+      continue;
+    }
+    const san = tok.replace(/[!?]+$/, '');
+    const added = addMoveToTree(tree, current, san);
+    if (!added) {
+      if (stack.length === 0) return null; // broken mainline
+      // Skip the rest of a broken variation
+      let depth = 1;
+      while (depth > 0 && (t = tokenRe.exec(movetext)) !== null) {
+        if (t[0] === '(') depth++;
+        else if (t[0] === ')') depth--;
+      }
+      const top = stack.pop()!;
+      current = top.current;
+      lastParent = top.lastParent;
+      continue;
+    }
+    tree = added.tree;
+    lastParent = current;
+    current = added.nodeId;
+  }
+  return tree;
 }

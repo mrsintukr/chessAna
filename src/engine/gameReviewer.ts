@@ -8,17 +8,31 @@ import type {
   PhaseAccuracy,
   Puzzle,
 } from '../core/chessTypes';
-import { computeGameAccuracy, estimateGameRating, moveAccuracyFromLoss, scoreToWinPct } from '../core/accuracy';
+import {
+  checkmatedScore,
+  computeGameAccuracy,
+  estimateGameRating,
+  moveAccuracyFromLoss,
+  scoreToWinPct,
+} from '../core/accuracy';
 import { classifyMove } from '../core/classifier';
 import { generateCoachComment } from '../core/coach';
-import { detectOpening, isKnownBookLine } from '../core/eco';
+import { detectOpening, isKnownBookLine, loadEco } from '../core/eco';
 import { hashString, parseGamePgn, uciLineToSan } from '../core/pgn';
+import { detectPuzzleThemes } from '../core/tactics';
 import { StockfishClient } from './stockfishWorker';
 
 export interface ReviewProgress {
   currentPly: number;
   totalPlies: number;
   partialMoves: AnalyzedMove[];
+}
+
+export class ReviewCancelledError extends Error {
+  constructor() {
+    super('Review cancelled');
+    this.name = 'ReviewCancelledError';
+  }
 }
 
 function emptyCounts(): ClassificationCounts {
@@ -48,6 +62,72 @@ function computePhaseAccuracies(moves: AnalyzedMove[]): PhaseAccuracy {
   };
 }
 
+interface PositionEval {
+  bestMove: string;
+  score: EngineScore;
+  secondScore?: EngineScore;
+  pv: string[];
+}
+
+const CRITICAL_WIN_SWING = 15;
+
+/**
+ * Build a solvable puzzle from a mistake: the solver must find the engine's best move.
+ * Only forced mating lines are extended past one move, because other engine
+ * continuations usually have equally good alternatives that a strict checker would reject.
+ */
+export function buildMistakePuzzle(params: {
+  move: AnalyzedMove;
+  pgnHash: string;
+  gameRef: string;
+}): Puzzle | null {
+  const { move: m, pgnHash, gameRef } = params;
+  if (!m.bestMoveUci || m.bestMoveUci === m.uci) return null;
+
+  const sign = m.color === 'w' ? 1 : -1;
+  const mateFor = m.evalBefore.mate !== undefined && m.evalBefore.mate * sign > 0 ? Math.abs(m.evalBefore.mate) : 0;
+
+  let moves = [m.bestMoveUci];
+  if (mateFor > 1 && mateFor <= 3 && m.bestLineUci.length >= mateFor * 2 - 1) {
+    const line = m.bestLineUci.slice(0, mateFor * 2 - 1);
+    const probe = new Chess(m.fenBefore);
+    let ok = true;
+    for (const uci of line) {
+      try {
+        probe.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
+      } catch {
+        ok = false;
+        break;
+      }
+    }
+    if (ok && probe.isCheckmate()) moves = line;
+  }
+
+  const themes = detectPuzzleThemes(m.fenBefore, moves);
+  const bestSan = uciLineToSan(m.fenBefore, [m.bestMoveUci], 1)[0] || '';
+  const quiet = !bestSan.includes('x') && !bestSan.includes('+') && !bestSan.includes('#');
+  if (quiet && !themes.includes('quietMove')) themes.push('quietMove');
+
+  // Rough difficulty estimate: forcing captures/checks are easier than quiet moves,
+  // longer mates are harder.
+  let rating = 900;
+  if (mateFor === 1) rating = 700;
+  rating += (moves.length - 1) * 150;
+  if (quiet) rating += 350;
+  if (m.winPctLoss < 25) rating += 150;
+
+  return {
+    id: `mist_${pgnHash}_${m.ply}`,
+    fen: m.fenBefore,
+    moves,
+    rating: Math.round(rating / 50) * 50,
+    themes,
+    source: 'mistake',
+    title: `Find the better move (${m.san} was a ${m.classification})`,
+    gameRef,
+  };
+}
+
 export async function runGameReview(params: {
   pgn: string;
   depth: number;
@@ -58,64 +138,75 @@ export async function runGameReview(params: {
   const parsed = parseGamePgn(pgn);
   const totalPlies = parsed.sans.length;
   const client = new StockfishClient();
+  const onAbort = () => client.stop();
+  signal?.addEventListener('abort', onAbort);
+
+  const checkAbort = () => {
+    if (signal?.aborted) throw new ReviewCancelledError();
+  };
 
   try {
+    await loadEco();
     await client.init();
+    await client.newGame();
 
-    // Evaluate every FEN position once (0 .. totalPlies) with MultiPV 2 for Great/Brilliant detection
-    const positionEvals: Array<{
-      bestMove: string;
-      score: EngineScore;
-      secondScore?: EngineScore;
-      pv: string[];
-    }> = [];
-
+    const positionEvals: PositionEval[] = [];
     const partialMoves: AnalyzedMove[] = [];
     const whiteCounts = emptyCounts();
     const blackCounts = emptyCounts();
     let prevWasBlunderOrMiss = false;
     let lastOpening = parsed.headers.Opening || 'Starting Position';
 
-    const evaluateFen = async (fen: string, plyIdx: number) => {
+    const runSearch = async (fen: string, searchDepth: number, multipv: number) => {
+      const res = await client.analyze({ fen, depth: searchDepth, multipv });
+      checkAbort();
+      return res;
+    };
+
+    const evaluateFen = async (fen: string, plyIdx: number): Promise<PositionEval> => {
       const chess = new Chess(fen);
-      if (chess.isCheckmate()) {
-        const score: EngineScore = chess.turn() === 'w' ? { mate: 0 } : { mate: 0 };
-        return { bestMove: '', score, pv: [] };
-      }
-      if (chess.isDraw()) {
-        return { bestMove: '', score: { cp: 0 }, pv: [] };
-      }
-      const legalCount = chess.moves().length;
-      if (legalCount === 1) {
-        const only = chess.moves({ verbose: true })[0];
+      if (chess.isCheckmate()) return { bestMove: '', score: checkmatedScore(chess.turn()), pv: [] };
+      if (chess.isDraw()) return { bestMove: '', score: { cp: 0 }, pv: [] };
+
+      const legal = chess.moves({ verbose: true });
+      if (legal.length === 1) {
+        const only = legal[0];
         const uci = `${only.from}${only.to}${only.promotion ?? ''}`;
-        const quick = await client.analyze({ fen, depth: Math.min(8, depth), multipv: 1 });
-        return {
-          bestMove: uci,
-          score: quick.lines[0]?.score ?? { cp: 0 },
-          pv: quick.lines[0]?.pv ?? [uci],
-        };
+        const quick = await runSearch(fen, Math.min(8, depth), 1);
+        return { bestMove: uci, score: quick.lines[0]?.score ?? { cp: 0 }, pv: quick.lines[0]?.pv ?? [uci] };
       }
 
-      // Slightly shallower depth for book moves to make review super snappy
-      const isLikelyBook = plyIdx <= 10 && isKnownBookLine(parsed.sans.slice(0, plyIdx));
-      const useDepth = isLikelyBook ? Math.min(9, depth) : depth;
-      const res = await client.analyze({ fen, depth: useDepth, multipv: 2 });
+      // Shallower search for positions still in the opening book keeps reviews snappy
+      const inBook = plyIdx > 0 && plyIdx <= 30 && isKnownBookLine(parsed.sans.slice(0, plyIdx));
+      const useDepth = inBook ? Math.min(9, depth) : depth;
+      const res = await runSearch(fen, useDepth, 2);
       const top = res.lines[0];
-      const second = res.lines[1];
       return {
         bestMove: res.bestMove || top?.pv[0] || '',
         score: top?.score ?? { cp: 0 },
-        secondScore: second?.score,
+        secondScore: res.lines[1]?.score,
         pv: top?.pv ?? [],
       };
     };
 
-    // Prime position 0
+    /** Re-search a critical position with 3 lines to sharpen Great/Brilliant/Miss decisions. */
+    const refineCritical = async (fen: string, prev: PositionEval): Promise<PositionEval> => {
+      const res = await runSearch(fen, depth + 2, 3);
+      const top = res.lines[0];
+      if (!top) return prev;
+      return {
+        bestMove: res.bestMove || top.pv[0] || prev.bestMove,
+        score: top.score,
+        secondScore: res.lines[1]?.score ?? prev.secondScore,
+        pv: top.pv,
+      };
+    };
+
+    checkAbort();
     positionEvals.push(await evaluateFen(parsed.fens[0], 0));
 
     for (let i = 0; i < totalPlies; i++) {
-      if (signal?.aborted) throw new Error('Review cancelled');
+      checkAbort();
 
       const fenBefore = parsed.fens[i];
       const fenAfter = parsed.fens[i + 1];
@@ -127,21 +218,26 @@ export async function runGameReview(params: {
       const evalAfterObj = await evaluateFen(fenAfter, i + 1);
       positionEvals.push(evalAfterObj);
 
-      const beforeObj = positionEvals[i];
+      let beforeObj = positionEvals[i];
       const chessBefore = new Chess(fenBefore);
       const chessAfter = new Chess(fenAfter);
       const isCheckmate = chessAfter.isCheckmate();
       const legalMoveCount = chessBefore.moves().length;
-
-      // For checkmate, set exact winning eval score from White POV
-      const adjustedAfterScore: EngineScore = isCheckmate
-        ? { mate: color === 'w' ? 0 : 0 }
-        : evalAfterObj.score;
+      const evalAfter: EngineScore = evalAfterObj.score;
 
       const sansSoFar = parsed.sans.slice(0, i + 1);
       const isBook = isKnownBookLine(sansSoFar);
       const opening = detectOpening(sansSoFar);
       if (opening) lastOpening = opening.name;
+
+      // Critical swing: confirm with a deeper MultiPV 3 search before classifying
+      if (!isBook && legalMoveCount > 1 && beforeObj.bestMove && uci !== beforeObj.bestMove) {
+        const swing = scoreToWinPct(beforeObj.score, color) - scoreToWinPct(evalAfter, color);
+        if (swing >= CRITICAL_WIN_SWING) {
+          beforeObj = await refineCritical(fenBefore, beforeObj);
+          positionEvals[i] = beforeObj;
+        }
+      }
 
       const bestMoveSan = beforeObj.bestMove
         ? uciLineToSan(fenBefore, [beforeObj.bestMove], 1)[0] || beforeObj.bestMove
@@ -154,7 +250,7 @@ export async function runGameReview(params: {
         moveUci: uci,
         bestMoveUci: beforeObj.bestMove,
         evalBefore: beforeObj.score,
-        evalAfter: isCheckmate ? (color === 'w' ? { mate: 1 } : { mate: -1 }) : adjustedAfterScore,
+        evalAfter,
         secondBestEval: beforeObj.secondScore,
         bestLineAfterUci: evalAfterObj.pv,
         isBook,
@@ -170,13 +266,16 @@ export async function runGameReview(params: {
 
       const comment = generateCoachComment({
         san,
+        uci,
         fenBefore,
         fenAfter,
         color,
         classification: cls.classification,
         bestMoveSan,
+        bestMoveUci: beforeObj.bestMove,
+        refutationUci: evalAfterObj.pv,
         evalBefore: beforeObj.score,
-        evalAfter: isCheckmate ? (color === 'w' ? { mate: 1 } : { mate: -1 }) : adjustedAfterScore,
+        evalAfter,
         openingName: opening?.name,
       });
 
@@ -191,10 +290,11 @@ export async function runGameReview(params: {
         fenBefore,
         fenAfter,
         evalBefore: beforeObj.score,
-        evalAfter: isCheckmate ? (color === 'w' ? { mate: 1 } : { mate: -1 }) : adjustedAfterScore,
+        evalAfter,
         bestMoveUci: beforeObj.bestMove,
         bestMoveSan,
         bestLineUci: beforeObj.pv,
+        refutationUci: evalAfterObj.pv,
         secondBestEval: beforeObj.secondScore,
         winPctBefore: cls.winPctBefore,
         winPctAfter: cls.winPctAfter,
@@ -210,11 +310,7 @@ export async function runGameReview(params: {
       else blackCounts[cls.classification] += 1;
       prevWasBlunderOrMiss = cls.classification === 'blunder' || cls.classification === 'miss';
 
-      onProgress?.({
-        currentPly: i + 1,
-        totalPlies,
-        partialMoves: [...partialMoves],
-      });
+      onProgress?.({ currentPly: i + 1, totalPlies, partialMoves: [...partialMoves] });
     }
 
     const whiteMoves = partialMoves.filter((m) => m.color === 'w');
@@ -250,31 +346,22 @@ export async function runGameReview(params: {
       moves: partialMoves,
     };
 
-    // Auto-extract personal Mistake/Blunder/Miss puzzles for training
+    const gameRef =
+      parsed.headers.White && parsed.headers.Black ? `${parsed.headers.White} vs ${parsed.headers.Black}` : 'Analyzed Game';
     const mistakePuzzles: Puzzle[] = [];
     for (const m of partialMoves) {
       if (
         (m.classification === 'blunder' || m.classification === 'miss' || m.classification === 'mistake') &&
-        m.winPctLoss >= 14 &&
-        m.bestMoveUci &&
-        m.bestMoveUci !== m.uci
+        m.winPctLoss >= 14
       ) {
-        const oppRef = parsed.headers.White && parsed.headers.Black ? `${parsed.headers.White} vs ${parsed.headers.Black}` : 'Analyzed Game';
-        mistakePuzzles.push({
-          id: `mist_${pgnHash}_${m.ply}`,
-          fen: m.fenBefore,
-          moves: m.bestLineUci.length > 0 ? m.bestLineUci.slice(0, 3) : [m.bestMoveUci],
-          rating: Math.round((Number.isFinite(m.color === 'w' ? wElo : bElo) ? (m.color === 'w' ? wElo : bElo) : 1300) / 50) * 50,
-          themes: [m.classification === 'blunder' ? 'hangingPiece' : 'fork'],
-          source: 'mistake',
-          title: `Find the better move (${m.san} was a ${m.classification})`,
-          gameRef: oppRef,
-        });
+        const p = buildMistakePuzzle({ move: m, pgnHash, gameRef });
+        if (p) mistakePuzzles.push(p);
       }
     }
 
     return { review, mistakePuzzles };
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     client.dispose();
   }
 }

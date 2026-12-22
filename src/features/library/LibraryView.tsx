@@ -1,7 +1,21 @@
 import { useState } from 'react';
-import { FolderOpen, Sparkles, Trash2 } from 'lucide-react';
+import { Download, FolderOpen, Sparkles, Trash2 } from 'lucide-react';
 import type { SavedGame } from '../../core/chessTypes';
 import { SAMPLE_GAMES } from '../../data/sampleGames';
+
+function downloadPgn(filename: string, pgn: string) {
+  const blob = new Blob([pgn], { type: 'application/x-chess-pgn' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function safeName(s: string) {
+  return s.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60) || 'game';
+}
 
 interface LibraryViewProps {
   games: SavedGame[];
@@ -29,9 +43,28 @@ export function LibraryView({ games, onOpenGame, onDeleteGame, onOpenImport }: L
             <h1>Game Library</h1>
             <p>Your imported Chess.com, Lichess, and PGN games cached locally for instant review.</p>
           </div>
-          <button type="button" className="btn-primary" onClick={onOpenImport}>
-            <FolderOpen size={16} /> Import Game
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {games.length > 0 && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() =>
+                  downloadPgn(
+                    'chessana-library.pgn',
+                    filtered
+                      .filter((g) => g.source !== 'sample')
+                      .map((g) => g.pgn.trim())
+                      .join('\n\n'),
+                  )
+                }
+              >
+                <Download size={16} /> Export PGN
+              </button>
+            )}
+            <button type="button" className="btn-primary" onClick={onOpenImport}>
+              <FolderOpen size={16} /> Import Game
+            </button>
+          </div>
         </div>
 
         <input
@@ -83,6 +116,17 @@ export function LibraryView({ games, onOpenGame, onDeleteGame, onOpenImport }: L
                   </button>
                   <button type="button" className="btn-primary" onClick={() => onOpenGame(g, true)}>
                     <Sparkles size={14} /> Review
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={() =>
+                      downloadPgn(`${safeName(`${g.headers.White || 'White'}_vs_${g.headers.Black || 'Black'}`)}.pgn`, g.pgn)
+                    }
+                    title="Download PGN"
+                    aria-label="Download PGN"
+                  >
+                    <Download size={16} />
                   </button>
                   {!isSample && (
                     <button
